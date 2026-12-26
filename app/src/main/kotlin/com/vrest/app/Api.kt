@@ -95,6 +95,23 @@ object Api {
         Page(pins, if (next.startsWith("-end-")) "" else next)
     }
 
+    /** Rekomendasi saat mengetik: dari Pinterest, cadangan dari Google. */
+    suspend fun suggest(term: String): List<String> = withContext(Dispatchers.IO) {
+        val pinterest = runCatching {
+            val options = JSONObject().put("term", term).put("pin_scope", "pins")
+            val items = resource("AdvancedTypeaheadResource", "/", options, "www/index.js").getJSONObject("data").getJSONArray("items")
+            (0 until items.length()).map { items.getJSONObject(it).let { o -> o.optString("query").ifEmpty { o.optString("label") } } }.filter { it.isNotEmpty() }
+        }.getOrDefault(emptyList())
+        pinterest.ifEmpty {
+            runCatching {
+                get("https://suggestqueries.google.com/complete/search?client=firefox&hl=id&q=${enc(term)}").use {
+                    val list = JSONArray(it.body!!.string()).getJSONArray(1)
+                    List(list.length()) { i -> list.getString(i) }
+                }
+            }.getOrDefault(emptyList())
+        }.take(8)
+    }
+
     suspend fun detail(input: String): Pin = withContext(Dispatchers.IO) {
         var s = input.trim()
         Regex("https?://pin\\.it/\\S+").find(s)?.let { m -> get(m.value).use { s = it.request.url.toString() } }

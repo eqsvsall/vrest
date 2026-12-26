@@ -20,6 +20,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -28,7 +29,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -123,7 +123,11 @@ private fun App(shared: String?) {
         }
     }
 
+    val trail = remember { mutableStateListOf<Pin>() }
+    fun back() { open = if (trail.isEmpty()) null else trail.removeAt(trail.lastIndex) }
+
     fun openPin(p: Pin) {
+        open?.let { trail.add(it) }
         open = p
         // search results rarely carry the video file, so fetch the detail
         scope.launch {
@@ -163,7 +167,7 @@ private fun App(shared: String?) {
         ) {
             val ink = if (dark) Color(0xFFF4F4F2) else Color(0xFF111114)
             val backdrop = rememberLayerBackdrop()
-            BackHandler(open != null || tab.intValue != 0) { if (open != null) open = null else tab.intValue = 0 }
+            BackHandler(open != null || tab.intValue != 0) { if (open != null) back() else tab.intValue = 0 }
             Box(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize().layerBackdrop(backdrop).background(MaterialTheme.colorScheme.background)) {
                     Surface(Modifier.fillMaxSize(), color = Color.Transparent, contentColor = ink) {
@@ -188,6 +192,12 @@ private fun App(shared: String?) {
                                             }) { Icon(if (query.isEmpty()) Icons.Rounded.ContentPaste else Icons.Rounded.Search, "Cari") }
                                         },
                                     )
+                                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        listOf("Wallpaper", "Outfit", "Anime", "Dekorasi kamar", "Resep", "Tattoo", "Nail art", "Quotes", "Foto aesthetic").forEach { c ->
+                                            SuggestionChip(onClick = { query = ""; term = c; focus.clearFocus(); load(false) }, label = { Text(c) })
+                                        }
+                                    }
+                                    Text(term, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         listOf("Semua" to false, "Video" to true).forEach { (label, v) ->
                                             FilterChip(selected = videos == v, onClick = { videos = v; load(false) }, label = { Text(label) })
@@ -228,7 +238,7 @@ private fun App(shared: String?) {
                     transitionSpec = { (fadeIn(tween(220)) + scaleIn(tween(260), initialScale = 0.9f)) togetherWith fadeOut(tween(120)) },
                     label = "detail",
                 ) { p ->
-                    if (p != null) Detail(p, saved.any { it.id == p.id }, onBack = { open = null }, onSave = { toggleSave(p) }, onDownload = { download(ctx, p); toast("Mengunduh…") })
+                    if (p != null) Detail(p, term, ::openPin, saved.any { it.id == p.id }, onBack = { back() }, onSave = { toggleSave(p) }, onDownload = { download(ctx, p); toast("Mengunduh…") })
                 }
             }
         }
@@ -265,9 +275,15 @@ private fun PinGrid(pins: List<Pin>, onOpen: (Pin) -> Unit, onEnd: () -> Unit = 
 }
 
 @Composable
-private fun Detail(p: Pin, isSaved: Boolean, onBack: () -> Unit, onSave: () -> Unit, onDownload: () -> Unit) {
+private fun Detail(p: Pin, term: String, onOpen: (Pin) -> Unit, isSaved: Boolean, onBack: () -> Unit, onSave: () -> Unit, onDownload: () -> Unit) {
+    // no related-pins endpoint in pin.js, so search by this pin's title
+    var related by remember(p.id) { mutableStateOf(listOf<Pin>()) }
+    val words = p.title.split(" ").take(6).joinToString(" ").ifBlank { term }
+    LaunchedEffect(p.id, words) {
+        runCatching { Api.search(words, false, "") }.onSuccess { page -> related = page.pins.filter { it.id != p.id } }
+    }
     Surface(Modifier.fillMaxSize()) {
-        Column(Modifier.verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(14.dp)) {
+        PinGrid(related, onOpen) {
             Row {
                 FilledTonalIconButton(onBack) { Icon(Icons.Rounded.ArrowBack, "Kembali") }
                 Spacer(Modifier.weight(1f))
@@ -281,6 +297,7 @@ private fun Detail(p: Pin, isSaved: Boolean, onBack: () -> Unit, onSave: () -> U
             Button(onDownload, Modifier.padding(top = 14.dp).fillMaxWidth().height(52.dp)) {
                 Text(if (hls) "Unduh gambar (video ini hanya streaming)" else if (p.video.isNotEmpty()) "Unduh video" else "Unduh gambar")
             }
+            if (related.isNotEmpty()) Text("Pin serupa", Modifier.padding(top = 20.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
     }
 }

@@ -28,12 +28,9 @@ import com.vrest.app.backdrop.drawBackdrop
 import com.vrest.app.backdrop.effects.blur
 import com.vrest.app.backdrop.effects.lens
 import com.vrest.app.backdrop.effects.vibrancy
-import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
-import android.os.Environment
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -90,6 +87,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 
 val LocalDark = staticCompositionLocalOf { false }
+private val LocalDownload = staticCompositionLocalOf<(Pin) -> Unit> { {} }
 private val Red = Color(0xFF4150E0) // aksen biru dari logo
 private const val HOME_TERM = "aesthetic wallpaper"
 private data class Feed(val term: String, val videos: Boolean, val pins: List<Pin>, val next: String)
@@ -98,6 +96,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         enableEdgeToEdge()
+        if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
         val shared = if (intent?.action == Intent.ACTION_SEND) intent.getStringExtra(Intent.EXTRA_TEXT) else null
         setContent { App(shared) }
     }
@@ -128,7 +127,6 @@ private fun App(shared: String?) {
     var open by remember { mutableStateOf<Pin?>(null) }
     val trail = remember { mutableStateListOf<Pin>() }
     var searching by remember { mutableStateOf(false) }
-    var developer by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     var screen by remember { mutableIntStateOf(0) } // 0 beranda, 1 disimpan, 2 unduhan, 3 setelan
     val navIndex = remember { mutableIntStateOf(0) }
@@ -207,12 +205,19 @@ private fun App(shared: String?) {
         show(t)
     }
 
+    fun startDownload(p: Pin) {
+        Downloader.start(ctx, p)
+        downloads = listOf(p) + downloads.filterNot { it.id == p.id }
+        savePins("downloads", downloads)
+        toast("Mengunduh…")
+    }
+
     LaunchedEffect(Unit) {
         load(false)
         if (shared != null) submit(shared)
     }
 
-    CompositionLocalProvider(LocalDark provides dark) {
+    CompositionLocalProvider(LocalDark provides dark, LocalDownload provides ::startDownload) {
         MaterialTheme(
             colorScheme = if (dark) darkColorScheme(primary = Red, background = Color(0xFF0E0E10), surface = Color(0xFF1B1B1F))
             else lightColorScheme(primary = Red, background = Color(0xFFF4F4F6), surface = Color.White),
@@ -228,10 +233,9 @@ private fun App(shared: String?) {
             )
             val columns = if (three) 3 else 2
 
-            BackHandler(searching || developer || open != null || screen != 0 || feeds.isNotEmpty()) {
+            BackHandler(searching || open != null || screen != 0 || feeds.isNotEmpty()) {
                 when {
                     searching -> searching = false
-                    developer -> developer = false
                     open != null -> back()
                     screen != 0 -> { screen = 0; navIndex.intValue = 0 }
                     else -> previousFeed()
@@ -268,7 +272,7 @@ private fun App(shared: String?) {
                                         Toggle("Putar video otomatis", autoplay) { autoplay = it; flag("autoplay", it) }
                                     }
                                     Panel("Data") {
-                                        Item("Buka folder unduhan") { runCatching { ctx.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)) }.onFailure { toast("Buka lewat galeri") } }
+                                        Item("Buka galeri") { runCatching { ctx.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_GALLERY)) }.onFailure { toast("Buka lewat aplikasi galeri") } }
                                         Item("Hapus riwayat pencarian") { confirm = "Hapus riwayat pencarian?" to { history = emptyList(); prefs.edit().remove("history").apply() } }
                                         Item("Hapus pin disimpan") { confirm = "Hapus semua pin disimpan?" to { saved = emptyList(); savePins("saved", saved) } }
                                         Item("Hapus daftar unduhan") { confirm = "Hapus daftar unduhan? File tetap ada." to { downloads = emptyList(); savePins("downloads", downloads) } }
@@ -281,11 +285,11 @@ private fun App(shared: String?) {
                                         ShinyLogo(Modifier.size(70.dp))
                                         Column(Modifier.padding(start = 14.dp)) {
                                             Text("Vrest", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                                            Text("1.3.1", fontSize = 13.sp)
+                                            Text("1.5.1", fontSize = 13.sp)
                                         }
                                     }
+                                    DevCard()
                                     Panel("Tentang") {
-                                        Item("Developer") { developer = true }
                                         Text("Scraper Pinterest: Rin imup", Modifier.padding(vertical = 10.dp), fontSize = 12.sp)
                                     }
                                 }
@@ -332,12 +336,7 @@ private fun App(shared: String?) {
                                 saved = if (saved.any { it.id == p.id }) saved.filterNot { it.id == p.id } else listOf(p) + saved
                                 savePins("saved", saved)
                             },
-                            onDownload = {
-                                download(ctx, p)
-                                downloads = listOf(p) + downloads.filterNot { it.id == p.id }
-                                savePins("downloads", downloads)
-                                toast("Mengunduh…")
-                            },
+                            onDownload = { startDownload(p) },
                         )
                     }
 
@@ -346,14 +345,6 @@ private fun App(shared: String?) {
                         enter = fadeIn(tween(200)) + scaleIn(tween(260), initialScale = 0.85f, transformOrigin = TransformOrigin(0.9f, 0.06f)),
                         exit = fadeOut(tween(140)) + scaleOut(tween(200), targetScale = 0.9f, transformOrigin = TransformOrigin(0.9f, 0.06f)),
                     ) { SearchScreen(history, onClose = { searching = false }, onSubmit = ::submit, onDelete = ::removeHistory) }
-
-                    if (developer) Surface(Modifier.fillMaxSize()) {
-                        Column(Modifier.verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(16.dp)) {
-                            FilledTonalIconButton({ developer = false }) { Icon(Icons.Rounded.ArrowBack, "Kembali") }
-                            DevCard(Modifier.padding(top = 14.dp))
-                            DeveloperAudio()
-                        }
-                    }
 
                     if (splash) Splash { splash = false }
 
@@ -431,7 +422,11 @@ private fun Panel(title: String, content: @Composable ColumnScope.() -> Unit) {
 private fun Toggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
-        Switch(value, onChange)
+        val current = rememberUpdatedState(value)
+        val change = rememberUpdatedState(onChange)
+        val read = remember { { current.value } }
+        // an unattached layer: the toggle sits inside the app backdrop and must not sample it
+        com.vrest.app.liquid.LiquidToggle(read, { change.value(it) }, rememberLayerBackdrop())
     }
 }
 
@@ -460,6 +455,7 @@ private fun clearCache(ctx: Context) {
 private fun PinGrid(
     pins: List<Pin>, onOpen: (Pin) -> Unit, columns: Int = 2, loading: Boolean = false, onEnd: () -> Unit = {}, top: Int = 0, header: @Composable ColumnScope.() -> Unit) {
     val state = rememberLazyStaggeredGridState()
+    val download = LocalDownload.current
     val nearEnd by remember(pins.size) {
         derivedStateOf { (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= pins.size - 4 }
     }
@@ -481,6 +477,11 @@ private fun PinGrid(
             ) {
                 AsyncImage(p.image, p.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 if (p.video.isNotEmpty()) Icon(Icons.Rounded.PlayCircle, null, Modifier.padding(8.dp).size(28.dp), tint = Color.White)
+                Box(
+                    Modifier.align(Alignment.TopEnd).padding(6.dp).size(32.dp).clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.45f)).clickable { download(p) },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Rounded.MoreVert, "Unduh", Modifier.size(20.dp), tint = Color.White) }
             }
         }
         if (loading) items(if (pins.isEmpty()) columns * 4 else columns) { i ->
@@ -511,9 +512,8 @@ private fun Detail(p: Pin, term: String, onOpen: (Pin) -> Unit, columns: Int, au
             if (p.video.isNotEmpty()) Video(p.video, autoplay, box) else AsyncImage(p.image, p.title, box, contentScale = ContentScale.Fit)
             if (p.title.isNotEmpty()) Text(p.title, Modifier.padding(top = 12.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold)
             if (p.by.isNotEmpty()) Text("@${p.by}", fontSize = 13.sp)
-            val hls = p.video.contains(".m3u8")
             Button(onDownload, Modifier.padding(top = 14.dp).fillMaxWidth().height(52.dp)) {
-                Text(if (hls) "Unduh gambar (video ini hanya streaming)" else if (p.video.isNotEmpty()) "Unduh video" else "Unduh gambar")
+                Text(if (p.video.isNotEmpty()) "Unduh video" else "Unduh gambar")
             }
             if (related.isNotEmpty()) Text("Pin serupa", Modifier.padding(top = 20.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
@@ -533,19 +533,6 @@ private fun Video(url: String, autoplay: Boolean, modifier: Modifier) {
     }
     DisposableEffect(player) { onDispose { player.release() } }
     AndroidView({ PlayerView(it) }, modifier, update = { it.player = player })
-}
-
-private fun download(ctx: Context, p: Pin) {
-    val isVideo = p.video.contains(".mp4")
-    val url = if (isVideo) p.video else p.image
-    val ext = if (isVideo) "mp4" else url.substringAfterLast('.').take(4)
-    val request = DownloadManager.Request(Uri.parse(url))
-        .addRequestHeader("User-Agent", UA)
-        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-        .setDestinationInExternalPublicDir(
-            if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES, "Vrest/vrest_${p.id}.$ext",
-        )
-    ctx.getSystemService(DownloadManager::class.java).enqueue(request)
 }
 
 /** Opening: logo pops in, then "Vrest" rises letter by letter. */

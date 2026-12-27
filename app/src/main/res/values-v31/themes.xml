@@ -1,0 +1,8 @@
+<resources>
+    <!-- Android 12+ always draws a system splash: make its icon invisible so only the app's animation is seen -->
+    <style name="App" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FFFFFFFF</item>
+        <item name="android:windowSplashScreenBackground">#FFFFFFFF</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_empty</item>
+    </style>
+</resources>

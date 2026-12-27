@@ -76,12 +76,7 @@ fun DevCard(modifier: Modifier = Modifier) {
                 Image(painterResource(R.drawable.dev_bg_poster), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 AndroidView(
                     factory = { c ->
-                        PlayerView(c).apply {
-                            this.player = exo
-                            useController = false
-                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                            setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-                        }
+                        (android.view.LayoutInflater.from(c).inflate(R.layout.dev_video, null) as PlayerView).apply { player = exo }
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -95,24 +90,4 @@ fun DevCard(modifier: Modifier = Modifier) {
         Text("EQSVSALL", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 18.dp, top = 6.dp))
         Text("Pembuat Vrest", fontSize = 14.sp, modifier = Modifier.padding(start = 18.dp, bottom = 20.dp))
     }
-}
-
-
-/** Kakalika: plays automatically while the developer page is open, no controls. */
-@OptIn(UnstableApi::class)
-@Composable
-fun DeveloperAudio() {
-    val ctx = LocalContext.current
-    val player = remember {
-        ExoPlayer.Builder(ctx).build().apply {
-            setMediaItem(MediaItem.fromUri(Uri.parse("android.resource://${ctx.packageName}/${R.raw.kakalika}")))
-            repeatMode = Player.REPEAT_MODE_OFF
-            volume = 1f
-            prepare()
-            playWhenReady = true
-        }
-    }
-    DisposableEffect(player) { onDispose { player.release() } }
-    // no UI on purpose: the track simply starts when the page opens and stops when it closes
-    androidx.compose.foundation.layout.Spacer(Modifier.size(0.dp))
 }

@@ -1,5 +1,7 @@
 package com.vrest.app
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -10,6 +12,10 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.animation.core.keyframes
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -55,6 +61,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -83,7 +90,9 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 
 val LocalDark = staticCompositionLocalOf { false }
-private val Red = Color(0xFFE60033)
+private val Red = Color(0xFF4150E0) // aksen biru dari logo
+private const val HOME_TERM = "aesthetic wallpaper"
+private data class Feed(val term: String, val videos: Boolean, val pins: List<Pin>, val next: String)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(state: Bundle?) {
@@ -109,7 +118,7 @@ private fun App(shared: String?) {
     var saved by remember { mutableStateOf(readPins("saved")) }
     var downloads by remember { mutableStateOf(readPins("downloads")) }
     var history by remember { mutableStateOf(readStrings("history")) }
-    var term by remember { mutableStateOf("aesthetic wallpaper") }
+    var term by remember { mutableStateOf(HOME_TERM) }
     var videos by remember { mutableStateOf(false) }
     var pins by remember { mutableStateOf(listOf<Pin>()) }
     var next by remember { mutableStateOf("") }
@@ -151,6 +160,30 @@ private fun App(shared: String?) {
         }
     }
 
+    // earlier feeds, so the system back button walks back to Beranda instead of leaving the app
+    val feeds = remember { mutableStateListOf<Feed>() }
+    var splash by rememberSaveable { mutableStateOf(true) }
+
+    fun show(newTerm: String) {
+        if (newTerm == HOME_TERM) feeds.clear()
+        else if (newTerm != term) feeds.add(Feed(term, videos, pins, next))
+        term = newTerm
+        load(false)
+    }
+
+    fun previousFeed() {
+        val f = feeds.removeAt(feeds.lastIndex)
+        request++ // drop any search still running
+        term = f.term; videos = f.videos; pins = f.pins; next = f.next
+        loading = false; error = null
+        if (pins.isEmpty()) load(false)
+    }
+
+    fun removeHistory(text: String) {
+        history = history - text
+        prefs.edit().putString("history", JSONArray(history).toString()).apply()
+    }
+
     fun openPin(p: Pin) {
         open?.let { trail.add(it) }
         open = p
@@ -169,10 +202,9 @@ private fun App(shared: String?) {
         }
         history = (listOf(t) + history.filter { !it.equals(t, true) }).take(10)
         prefs.edit().putString("history", JSONArray(history).toString()).apply()
-        term = t
         screen = 0
         navIndex.intValue = 0
-        load(false)
+        show(t)
     }
 
     LaunchedEffect(Unit) {
@@ -196,12 +228,13 @@ private fun App(shared: String?) {
             )
             val columns = if (three) 3 else 2
 
-            BackHandler(searching || developer || open != null || screen != 0) {
+            BackHandler(searching || developer || open != null || screen != 0 || feeds.isNotEmpty()) {
                 when {
                     searching -> searching = false
                     developer -> developer = false
                     open != null -> back()
-                    else -> { screen = 0; navIndex.intValue = 0 }
+                    screen != 0 -> { screen = 0; navIndex.intValue = 0 }
+                    else -> previousFeed()
                 }
             }
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = ink) {
@@ -213,10 +246,13 @@ private fun App(shared: String?) {
                                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         FilterChip(selected = videos, onClick = { videos = !videos; load(false) }, label = { Text("Video") })
                                         listOf("Wallpaper", "Outfit", "Anime", "Dekorasi kamar", "Resep", "Tattoo", "Nail art", "Quotes").forEach { c ->
-                                            SuggestionChip(onClick = { term = c; load(false) }, label = { Text(c) })
+                                            SuggestionChip(onClick = { show(c) }, label = { Text(c) })
                                         }
                                     }
-                                    Text(term, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 6.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (feeds.isNotEmpty()) IconButton({ previousFeed() }) { Icon(Icons.Rounded.ArrowBack, "Kembali") }
+                                        Text(term, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 6.dp))
+                                    }
                                     error?.let { TextButton(onClick = { load(false) }) { Text("$it. Ketuk untuk coba lagi") } }
                                 }
                                 1 -> PinGrid(saved, ::openPin, columns, top = 76) {
@@ -238,9 +274,19 @@ private fun App(shared: String?) {
                                         Item("Hapus daftar unduhan") { confirm = "Hapus daftar unduhan? File tetap ada." to { downloads = emptyList(); savePins("downloads", downloads) } }
                                         Item("Bersihkan cache gambar") { clearCache(ctx); toast("Cache dibersihkan") }
                                     }
+                                    Row(
+                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surface).padding(18.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        ShinyLogo(Modifier.size(70.dp))
+                                        Column(Modifier.padding(start = 14.dp)) {
+                                            Text("Vrest", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                                            Text("1.3.1", fontSize = 13.sp)
+                                        }
+                                    }
                                     Panel("Tentang") {
                                         Item("Developer") { developer = true }
-                                        Text("Vrest 1.2.0 · Scraper Pinterest: Rin imup", Modifier.padding(vertical = 10.dp), fontSize = 12.sp)
+                                        Text("Scraper Pinterest: Rin imup", Modifier.padding(vertical = 10.dp), fontSize = 12.sp)
                                     }
                                 }
                             }
@@ -252,7 +298,7 @@ private fun App(shared: String?) {
                         Modifier.statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().height(56.dp).glass(28).padding(start = 16.dp, end = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Image(painterResource(R.drawable.icon), "Vrest", Modifier.size(30.dp))
+                        ShinyLogo(Modifier.size(38.dp))
                         Text("Vrest", Modifier.padding(start = 10.dp).weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         Text(listOf("", "Disimpan", "Unduhan", "Setelan")[screen], fontSize = 13.sp, color = ink.copy(alpha = 0.55f))
                         IconButton(onClick = { searching = true }) { Icon(Icons.Rounded.Search, "Cari") }
@@ -299,15 +345,17 @@ private fun App(shared: String?) {
                         searching,
                         enter = fadeIn(tween(200)) + scaleIn(tween(260), initialScale = 0.85f, transformOrigin = TransformOrigin(0.9f, 0.06f)),
                         exit = fadeOut(tween(140)) + scaleOut(tween(200), targetScale = 0.9f, transformOrigin = TransformOrigin(0.9f, 0.06f)),
-                    ) { SearchScreen(history, onClose = { searching = false }, onSubmit = ::submit) }
+                    ) { SearchScreen(history, onClose = { searching = false }, onSubmit = ::submit, onDelete = ::removeHistory) }
 
                     if (developer) Surface(Modifier.fillMaxSize()) {
                         Column(Modifier.verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(16.dp)) {
                             FilledTonalIconButton({ developer = false }) { Icon(Icons.Rounded.ArrowBack, "Kembali") }
-                            DevCard(modifier = Modifier.padding(top = 14.dp))
+                            DevCard(Modifier.padding(top = 14.dp))
                             DeveloperAudio()
                         }
                     }
+
+                    if (splash) Splash { splash = false }
 
                     confirm?.let { (message, action) ->
                         AlertDialog(
@@ -323,7 +371,8 @@ private fun App(shared: String?) {
 }
 
 @Composable
-private fun SearchScreen(history: List<String>, onClose: () -> Unit, onSubmit: (String) -> Unit) {
+private fun SearchScreen(history: List<String>, onClose: () -> Unit, onSubmit: (String) -> Unit, onDelete: (String) -> Unit) {
+    BackHandler(onBack = onClose)
     var query by remember { mutableStateOf("") }
     var ideas by remember { mutableStateOf(listOf<String>()) }
     var busy by remember { mutableStateOf(false) }
@@ -357,7 +406,11 @@ private fun SearchScreen(history: List<String>, onClose: () -> Unit, onSubmit: (
                 list.forEach { text ->
                     Row(Modifier.fillMaxWidth().clickable { onSubmit(text) }.padding(horizontal = 12.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(if (query.isBlank()) Icons.Rounded.History else Icons.Rounded.Search, null, Modifier.size(20.dp))
-                        Text(text, Modifier.padding(start = 14.dp), maxLines = 1)
+                        Text(text, Modifier.padding(start = 14.dp).weight(1f), maxLines = 1)
+                        if (query.isBlank()) Icon(
+                            Icons.Rounded.Delete, "Hapus $text",
+                            Modifier.size(22.dp).clickable { onDelete(text) },
+                        )
                     }
                 }
                 if (busy) repeat(5) { Box(Modifier.padding(12.dp).fillMaxWidth(0.7f - it * 0.07f).height(18.dp).shimmer()) }
@@ -493,4 +546,62 @@ private fun download(ctx: Context, p: Pin) {
             if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES, "Vrest/vrest_${p.id}.$ext",
         )
     ctx.getSystemService(DownloadManager::class.java).enqueue(request)
+}
+
+/** Opening: logo pops in, then "Vrest" rises letter by letter. */
+@Composable
+private fun Splash(onDone: () -> Unit) {
+    val time = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        time.animateTo(1600f, tween(1600, easing = LinearEasing))
+        onDone()
+    }
+    val ease = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+    fun at(start: Int) = ease.transform(((time.value - start) / 320f).coerceIn(0f, 1f))
+    Box(Modifier.fillMaxSize().background(Color.White).clickable { onDone() }, contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            ShinyLogo(Modifier.size(184.dp).graphicsLayer {
+                val v = at(0); alpha = v; scaleX = 0.7f + 0.3f * v; scaleY = scaleX
+            }, period = 1100, delay = 300)
+            Row(horizontalArrangement = Arrangement.spacedBy((-1).dp)) {
+                "Vrest".forEachIndexed { i, ch ->
+                    Text(ch.toString(), color = Color(0xFF111114), fontSize = 40.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.graphicsLayer {
+                            val v = at(220 + i * 50); alpha = v; translationY = (1f - v) * 28.dp.toPx()
+                        })
+                }
+            }
+        }
+    }
+}
+
+/** Logo with a light streak passing over it, clipped to the logo's own shape. */
+@Composable
+private fun ShinyLogo(modifier: Modifier, period: Int = 2800, delay: Int = 0) {
+    val x by rememberInfiniteTransition(label = "shine").animateFloat(
+        -0.6f, 1.6f,
+        infiniteRepeatable(keyframes {
+            durationMillis = period
+            -0.6f at delay
+            1.6f at delay + 800
+        }),
+        label = "x",
+    )
+    Image(
+        painterResource(R.drawable.logo), "Vrest",
+        modifier
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                val center = size.width * x
+                val half = size.width * 0.28f
+                drawRect(
+                    Brush.linearGradient(
+                        listOf(Color.Transparent, Color.White.copy(alpha = 0.85f), Color.Transparent),
+                        Offset(center - half, 0f), Offset(center + half, size.height * 0.35f),
+                    ),
+                    blendMode = BlendMode.SrcAtop,
+                )
+            },
+    )
 }

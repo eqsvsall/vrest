@@ -1,5 +1,6 @@
 package com.vrest.app
 
+import androidx.compose.foundation.layout.height
 import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -52,12 +53,12 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.vrest.app.R
 
-/** Developer card in the DAPZ.DEV layout: looping video backdrop, name bottom-left, round photo bottom-right. */
+/** Developer card: looping video banner, round photo overlapping it, name below. */
 @OptIn(UnstableApi::class)
 @Composable
-fun DevCard(name: String = "EQSVSALL", role: String = "Developer", modifier: Modifier = Modifier) {
+fun DevCard(modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
-    val shape = RoundedCornerShape(28.dp)
+    val surface = androidx.compose.material3.MaterialTheme.colorScheme.surface
     val exo = remember {
         ExoPlayer.Builder(ctx).build().apply {
             setMediaItem(MediaItem.fromUri(Uri.parse("android.resource://${ctx.packageName}/${R.raw.dev_bg}")))
@@ -69,62 +70,30 @@ fun DevCard(name: String = "EQSVSALL", role: String = "Developer", modifier: Mod
     }
     DisposableEffect(exo) { onDispose { exo.release() } }
 
-    Box(modifier.fillMaxWidth().aspectRatio(0.86f).clip(shape).background(Color.Black)) {
-        Image(painterResource(R.drawable.dev_bg_poster), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        AndroidView(
-            factory = { c ->
-                PlayerView(c).apply {
-                    this.player = exo
-                    useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                    setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-                }
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
-        // dark fade so the name stays readable on any frame
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.linearGradient(
-                    0.55f to Color.Transparent, 1f to Color(0xE6000000),
-                    start = Offset(0f, 0f), end = Offset(0f, Float.POSITIVE_INFINITY),
-                ),
-            ),
-        )
-        BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 22.dp)) {
-            val photo = 104.dp
-            val gap = 14.dp
-            val density = LocalDensity.current
-            val measurer = rememberTextMeasurer()
-            // the name must always fit on one line: shrink until it does
-            val availPx = with(density) { (maxWidth - photo - gap).toPx() }
-            val nameSp = remember(name, availPx) {
-                var s = 40f
-                while (s > 12f) {
-                    val w = measurer.measure(
-                        AnnotatedString(name),
-                        TextStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Default, fontWeight = FontWeight.Bold, fontSize = s.sp, letterSpacing = (-0.5).sp),
-                        maxLines = 1, softWrap = false,
-                    ).size.width
-                    if (w <= availPx) break
-                    s -= 1f
-                }
-                s
-            }
-            Row(Modifier.align(Alignment.BottomStart).fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                Column(Modifier.weight(1f).padding(end = gap)) {
-                    Text(
-                        name, color = Color(0xFFE6EEF2), fontSize = nameSp.sp, fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.5).sp, maxLines = 1, softWrap = false,
-                    )
-                    Text(role, color = Color(0xFFB0B8BD), fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 2.dp))
-                }
-                Image(
-                    painterResource(R.drawable.dev_avatar), null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(photo).clip(CircleShape).border(4.dp, Color.Black, CircleShape),
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(surface)) {
+        Box(Modifier.fillMaxWidth().height(206.dp)) {
+            Box(Modifier.fillMaxWidth().height(170.dp).background(Color.Black)) {
+                Image(painterResource(R.drawable.dev_bg_poster), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                AndroidView(
+                    factory = { c ->
+                        PlayerView(c).apply {
+                            this.player = exo
+                            useController = false
+                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
+            Image(
+                painterResource(R.drawable.dev_avatar), null,
+                Modifier.align(Alignment.BottomStart).padding(start = 18.dp).size(72.dp).clip(CircleShape).border(4.dp, surface, CircleShape),
+                contentScale = ContentScale.Crop,
+            )
         }
+        Text("EQSVSALL", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 18.dp, top = 6.dp))
+        Text("Pembuat Vrest", fontSize = 14.sp, modifier = Modifier.padding(start = 18.dp, bottom = 20.dp))
     }
 }
 
